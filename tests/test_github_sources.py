@@ -1,0 +1,57 @@
+import json
+from datetime import date
+from pathlib import Path
+
+from scrapers.github_sources import SOURCES, parse
+
+FIX = Path(__file__).parent / "fixtures"
+TS = "1797804000"  # 2026-12-21 00:00 Kyiv
+DAY = date(2026, 12, 21)
+
+
+def load(name):
+    return json.loads((FIX / name).read_text(encoding="utf-8"))
+
+
+def by_group(rows):
+    return {r.group: r.codes for r in rows}
+
+
+def payload(values):
+    return {"fact": {"data": {TS: {"GPV1.1": {str(h + 1): v for h, v in enumerate(values)}}}}}
+
+
+def test_dtek_kyiv_fixture():
+    rows = parse(load("dtek_kyiv.json"), "Kyiv")
+    assert {r.day for r in rows} == {DAY}
+    g = by_group(rows)
+    assert g["1.1"] == (0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 3, 1, 1, 1, 1, 1, 1, 0, 0, 0)
+    assert g["2.1"][6] == 3 and g["2.1"][11] == 2 and g["2.1"][21] == 2
+
+
+def test_eos_volyn_fixture_matches_operator_image():
+    # Volynoblenergo PNG for 21.12.2026 09:50: 2.1 off 14:00-15:00,
+    # 3.2 off 14:00-18:30, 5.1 off 18:30-20:00
+    g = by_group(parse(load("eos_volyn.json"), "Volynska"))
+    assert g["2.1"][13:16] == (0, 1, 0)
+    assert g["3.2"][14:20] == (1, 1, 1, 1, 2, 0)
+    assert g["5.1"][17:21] == (0, 3, 1, 0)
+
+
+def test_oe_poltava_possible_outages():
+    data = load("oe_poltava.json")
+    on = by_group(parse(data, "Poltavska"))["1.1"]
+    off = by_group(parse(data, "Poltavska", possible_as_off=True))["1.1"]
+    assert (on[11], on[18], on[23]) == (0, 0, 0)
+    assert (off[11], off[18], off[23]) == (2, 3, 3)
+    assert on[9:11] == off[9:11] == (3, 1)
+
+
+def test_unknown_value_skips_group():
+    assert parse(payload(["weird"] + ["yes"] * 23), "X") == []
+
+
+def test_sources_unique_and_raw_github():
+    regions = [s.region for s in SOURCES]
+    assert len(regions) == len(set(regions)) == 22
+    assert all(s.url.startswith("https://raw.githubusercontent.com/") for s in SOURCES)

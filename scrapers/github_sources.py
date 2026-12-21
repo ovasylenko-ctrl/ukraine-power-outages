@@ -1,0 +1,152 @@
+"""Collect outage schedules from community GitHub repos and write the project CSV.
+
+All sources below publish the same JSON shape (originally DTEK's site format):
+
+    {"regionId": "kyiv", "lastUpdated": "2026-12-21T11:01:31Z",
+     "fact": {"update": "21.12.2026 13:01", "today": 1797804000,
+              "data": {"1797804000": {"GPV1.1": {"1": "yes", ..., "24": "no"}, ...}}},
+     "preset": {...}}
+
+- "data" keys are unix timestamps of Kyiv midnight for each day (today, sometimes tomorrow).
+- Hour "1" = 00:00-01:00 ... "24" = 23:00-24:00.
+- Values (from preset.time_type): yes = power on, no = off, first = off first 30 min,
+  second = off second 30 min, maybe / mfirst / msecond = POSSIBLE outage (whole / first / second half).
+
+Hourly codes written to CSV: 0 on, 1 off, 2 off first half, 3 off second half.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from .common import Row, write_csv
+
+log = logging.getLogger(__name__)
+KYIV = ZoneInfo("Europe/Kyiv")
+RAW = "https://raw.githubusercontent.com/{repo}/{branch}/{path}"
+
+
+@dataclass(frozen=True)
+class Source:
+    region: str  # value written to the CSV Region column
+    repo: str
+    path: str
+    branch: str = "main"
+
+    @property
+    def url(self) -> str:
+        return RAW.format(repo=self.repo, branch=self.branch, path=self.path)
+
+
+EOS = "oldevnet/eos_ua"
+OE = "yaroslav2901/OE_OUTAGE_DATA"
+DTEK = "uapowerguardkit/outage-data-ua"
+
+# One source per region. Poltava is in both OE and DTEK repos; OE is used.
+SOURCES: list[Source] = [
+    Source("Kyiv", DTEK, "data/kyiv.json"),
+    Source("Kyivska", DTEK, "data/kyiv-region.json"),
+    Source("Dnipropetrovska", DTEK, "data/dnipro.json"),
+    Source("Odeska", DTEK, "data/odesa.json"),
+    Source("Vinnytska", EOS, "data/Vinnytsiaoblenerho.json"),
+    Source("Volynska", EOS, "data/Volynoblenerho.json"),
+    Source("Kirovohradska", EOS, "data/Kirovohradoblenerho.json"),
+    Source("Mykolaivska", EOS, "data/Mykolaivoblenerho.json"),
+    Source("Sumska", EOS, "data/Sumyoblenerho.json"),
+    Source("Chernivetska", EOS, "data/Chernivtsioblenerho.json"),
+    Source("Cherkaska", OE, "data/Cherkasyoblenergo.json"),
+    Source("Chernihivska", OE, "data/Chernihivoblenergo.json"),
+    Source("Kharkivska", OE, "data/Kharkivoblenerho.json"),
+    Source("Khmelnytska", OE, "data/Khmelnytskoblenerho.json"),
+    Source("Lvivska", OE, "data/Lvivoblenerho.json"),
+    Source("Poltavska", OE, "data/Poltavaoblenergo.json"),
+    Source("Ivano-Frankivska", OE, "data/Prykarpattiaoblenerho.json"),
+    Source("Rivnenska", OE, "data/Rivneoblenergo.json"),
+    Source("Ternopilska", OE, "data/Ternopiloblenerho.json"),
+    Source("Zakarpatska", OE, "data/Zakarpattiaoblenerho.json"),
+    Source("Zaporizka", OE, "data/Zaporizhzhiaoblenergo.json"),
+    Source("Zhytomyrska", OE, "data/Zhytomyroblenergo.json"),
+]
+
+DEFINITE = {"yes": 0, "no": 1, "first": 2, "second": 3}
+POSSIBLE_AS_OFF = {"maybe": 1, "mfirst": 2, "msecond": 3}
+POSSIBLE_AS_ON = {"maybe": 0, "mfirst": 0, "msecond": 0}
+
+
+def value_map(possible_as_off: bool) -> dict[str, int]:
+    return {**DEFINITE, **(POSSIBLE_AS_OFF if possible_as_off else POSSIBLE_AS_ON)}
+
+
+def parse(payload: dict[str, Any], region: str, possible_as_off: bool = False) -> list[Row]:
+    vmap = value_map(possible_as_off)
+    rows: list[Row] = []
+    for ts, groups in payload.get("fact", {}).get("data", {}).items():
+        day = datetime.fromtimestamp(int(ts), KYIV).date()
+        for gkey, hours in groups.items():
+            group = gkey.removeprefix("GPV")
+            try:
+                codes = tuple(vmap[hours[str(h)]] for h in range(1, 25))
+            except KeyError as e:
+                log.warning("%s %s %s: unknown or missing value %s, group skipped", region, group, day, e)
+                continue
+            rows.append(Row(day, region, group, codes))
+    return rows
+
+
+def fetch(src: Source, client: httpx.Client) -> dict[str, Any]:
+    resp = client.get(src.url)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def scrape(out_dir: Path, raw_dir: Path | None = None, delimiter: str = ",",
+           possible_as_off: bool = False, sources: list[Source] = SOURCES) -> list[Row]:
+    stamp = datetime.now(KYIV).strftime("%Y%m%dT%H%M%S")
+    all_rows: list[Row] = []
+    with httpx.Client(timeout=30, follow_redirects=True) as client:
+        for src in sources:
+            try:
+                payload = fetch(src, client)
+            except Exception as e:  # one source failing must not stop the others
+                log.error("%s: fetch failed (%s): %s", src.region, src.url, e)
+                continue
+            if raw_dir:
+                raw_dir.mkdir(parents=True, exist_ok=True)
+                (raw_dir / f"{src.region}_{stamp}.json").write_text(json.dumps(payload, ensure_ascii=False))
+            rows = parse(payload, src.region, possible_as_off)
+            log.info("%s: %d rows, source updated %s", src.region, len(rows), payload.get("lastUpdated"))
+            all_rows.extend(rows)
+
+    for day in sorted({r.day for r in all_rows}):
+        day_rows = [r for r in all_rows if r.day == day]
+        for region in sorted({r.region for r in day_rows}):
+            write_csv([r for r in day_rows if r.region == region], out_dir / day.isoformat() / f"{region}.csv", delimiter)
+        write_csv(day_rows, out_dir / day.isoformat() / "all.csv", delimiter)
+    if all_rows:
+        write_csv(all_rows, out_dir / "latest.csv", delimiter)
+    return all_rows
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Community GitHub outage data -> CSV")
+    ap.add_argument("--out", type=Path, default=Path("data"))
+    ap.add_argument("--raw", type=Path, default=None, help="folder to keep raw JSON snapshots")
+    ap.add_argument("--tab", action="store_true", help="tab-separated instead of comma")
+    ap.add_argument("--possible-as-off", action="store_true",
+                    help="code possible outages (maybe/mfirst/msecond) as off instead of on")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    rows = scrape(args.out, args.raw, "\t" if args.tab else ",", args.possible_as_off)
+    log.info("total %d rows", len(rows))
+
+
+if __name__ == "__main__":
+    main()

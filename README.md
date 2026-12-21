@@ -19,6 +19,26 @@ collected into one CSV format and kept as history.
 - `Region`: Latin oblast name (`Kyiv` for the city, `Kyivska`, `Lvivska`, ...)
 - `Group`: queue / subqueue as published (`1.1` ... `6.2`; Kyiv city up to `60.1`)
 
+## Sources
+
+Schedules are read from community repos that publish the same JSON format
+(see `scrapers/github_sources.py` for the full list of 22 regions):
+
+| Repo | Regions |
+| --- | --- |
+| [uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua) | Kyiv city, Kyivska, Dnipropetrovska, Odeska |
+| [oldevnet/eos_ua](https://github.com/oldevnet/eos_ua) | Vinnytska, Volynska, Kirovohradska, Mykolaivska, Sumska, Chernivetska |
+| [yaroslav2901/OE_OUTAGE_DATA](https://github.com/yaroslav2901/OE_OUTAGE_DATA) | Cherkaska, Chernihivska, Kharkivska, Khmelnytska, Lvivska, Poltavska, Ivano-Frankivska, Rivnenska, Ternopilska, Zakarpatska, Zaporizka, Zhytomyrska |
+
+Value mapping: `yes` 0, `no` 1, `first` 2, `second` 3. Possible outages
+(`maybe`, `mfirst`, `msecond`) are written as 0 unless `--possible-as-off` is set.
+
+## Run
+
+    python -m scrapers.github_sources --out data [--tab] [--possible-as-off] [--raw raw]
+
+Writes `data/<date>/<Region>.csv`, `data/<date>/all.csv` and `data/latest.csv`.
+
 ## Development
 
     pip install -r requirements.txt
