@@ -20,7 +20,7 @@ import argparse
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -101,6 +101,21 @@ def parse(payload: dict[str, Any], region: str, possible_as_off: bool = False) -
     return rows
 
 
+def age_hours(payload: dict[str, Any], now: datetime | None = None) -> float | None:
+    """Hours since the source's lastUpdated (ISO, UTC), or None if missing or unreadable."""
+    raw = payload.get("lastUpdated")
+    if not raw:
+        return None
+    try:
+        updated = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return (now - updated).total_seconds() / 3600
+
+
 def fetch(src: Source, client: httpx.Client) -> dict[str, Any]:
     resp = client.get(src.url)
     resp.raise_for_status()
@@ -108,9 +123,12 @@ def fetch(src: Source, client: httpx.Client) -> dict[str, Any]:
 
 
 def scrape(out_dir: Path, raw_dir: Path | None = None, delimiter: str = ",",
-           possible_as_off: bool = False, sources: list[Source] = SOURCES) -> list[Row]:
+           possible_as_off: bool = False, sources: list[Source] = SOURCES,
+           max_age_hours: float = 24.0) -> tuple[list[Row], list[str]]:
+    """Collect all sources and write CSVs. Returns (rows, regions whose source is stale)."""
     stamp = datetime.now(KYIV).strftime("%Y%m%dT%H%M%S")
     all_rows: list[Row] = []
+    stale: list[str] = []
     with httpx.Client(timeout=30, follow_redirects=True) as client:
         for src in sources:
             try:
@@ -123,6 +141,10 @@ def scrape(out_dir: Path, raw_dir: Path | None = None, delimiter: str = ",",
                 (raw_dir / f"{src.region}_{stamp}.json").write_text(json.dumps(payload, ensure_ascii=False))
             rows = parse(payload, src.region, possible_as_off)
             log.info("%s: %d rows, source updated %s", src.region, len(rows), payload.get("lastUpdated"))
+            age = age_hours(payload)
+            if age is None or age > max_age_hours:
+                stale.append(src.region)
+                log.warning("%s: source is stale (lastUpdated %s)", src.region, payload.get("lastUpdated"))
             all_rows.extend(rows)
 
     for day in sorted({r.day for r in all_rows}):
@@ -132,7 +154,7 @@ def scrape(out_dir: Path, raw_dir: Path | None = None, delimiter: str = ",",
         write_csv(day_rows, out_dir / day.isoformat() / "all.csv", delimiter)
     if all_rows:
         write_csv(all_rows, out_dir / "latest.csv", delimiter)
-    return all_rows
+    return all_rows, stale
 
 
 def main() -> None:
@@ -142,10 +164,18 @@ def main() -> None:
     ap.add_argument("--tab", action="store_true", help="tab-separated instead of comma")
     ap.add_argument("--possible-as-off", action="store_true",
                     help="code possible outages (maybe/mfirst/msecond) as off instead of on")
+    ap.add_argument("--max-age", type=float, default=24.0,
+                    help="hours after which a source's lastUpdated counts as stale (default 24)")
+    ap.add_argument("--fail-on-stale", action="store_true", help="exit with code 1 if any source is stale")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    rows = scrape(args.out, args.raw, "\t" if args.tab else ",", args.possible_as_off)
+    rows, stale = scrape(args.out, args.raw, "\t" if args.tab else ",", args.possible_as_off,
+                         max_age_hours=args.max_age)
     log.info("total %d rows", len(rows))
+    if stale:
+        log.warning("stale sources: %s", ", ".join(stale))
+        if args.fail_on_stale:
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

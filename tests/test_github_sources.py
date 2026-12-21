@@ -55,3 +55,15 @@ def test_sources_unique_and_raw_github():
     regions = [s.region for s in SOURCES]
     assert len(regions) == len(set(regions)) == 22
     assert all(s.url.startswith("https://raw.githubusercontent.com/") for s in SOURCES)
+
+
+def test_age_hours():
+    from datetime import datetime, timezone
+
+    from scrapers.github_sources import age_hours
+
+    now = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+    assert age_hours({"lastUpdated": "2026-12-21T09:00:00.000Z"}, now) == 3
+    assert age_hours({"lastUpdated": "2026-12-21T09:00:00"}, now) == 3
+    assert age_hours({}, now) is None
+    assert age_hours({"lastUpdated": "garbage"}, now) is None

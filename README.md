@@ -35,7 +35,8 @@ Value mapping: `yes` 0, `no` 1, `first` 2, `second` 3. Possible outages
 
 ## Run
 
-    python -m scrapers.github_sources --out data [--tab] [--possible-as-off] [--raw raw]
+    python -m scrapers.github_sources --out data [--tab] [--possible-as-off] [--raw raw] \
+        [--max-age 24] [--fail-on-stale]
 
 Writes `data/<date>/<Region>.csv`, `data/<date>/all.csv` and `data/latest.csv`.
 
@@ -43,3 +44,9 @@ Writes `data/<date>/<Region>.csv`, `data/<date>/all.csv` and `data/latest.csv`.
 
     pip install -r requirements.txt
     python -m pytest
+
+A source whose `lastUpdated` is older than `--max-age` hours is logged as stale;
+`--fail-on-stale` makes the run exit with code 1.
+
+The workflow in `.github/workflows/update.yml` runs every 15 minutes and commits `data/`
+only when a file changed, so git history keeps every schedule version.
