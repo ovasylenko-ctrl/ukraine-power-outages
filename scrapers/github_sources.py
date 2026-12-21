@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from .common import Row, write_csv
+from .common import HEADER, Row, group_key, validate, write_csv
 
 log = logging.getLogger(__name__)
 KYIV = ZoneInfo("Europe/Kyiv")
@@ -122,46 +122,77 @@ def fetch(src: Source, client: httpx.Client) -> dict[str, Any]:
     return resp.json()
 
 
-def scrape(out_dir: Path, raw_dir: Path | None = None, delimiter: str = ",",
-           possible_as_off: bool = False, sources: list[Source] = SOURCES,
-           max_age_hours: float = 24.0) -> tuple[list[Row], list[str]]:
-    """Collect all sources and write CSVs. Returns (rows, regions whose source is stale)."""
+@dataclass
+class SourceStatus:
+    region: str
+    url: str
+    ok: bool
+    rows: int = 0
+    last_updated: str | None = None
+    stale: bool = False
+    error: str | None = None
+
+
+def collect(raw_dir: Path | None = None, possible_as_off: bool = False,
+            sources: list[Source] = SOURCES, max_age_hours: float = 24.0) -> tuple[list[Row], list[SourceStatus]]:
+    """Fetch and parse every source. A failing source is recorded and skipped."""
     stamp = datetime.now(KYIV).strftime("%Y%m%dT%H%M%S")
     all_rows: list[Row] = []
-    stale: list[str] = []
+    statuses: list[SourceStatus] = []
     with httpx.Client(timeout=30, follow_redirects=True) as client:
         for src in sources:
             try:
                 payload = fetch(src, client)
             except Exception as e:  # one source failing must not stop the others
                 log.error("%s: fetch failed (%s): %s", src.region, src.url, e)
+                statuses.append(SourceStatus(src.region, src.url, ok=False, error=str(e)))
                 continue
             if raw_dir:
                 raw_dir.mkdir(parents=True, exist_ok=True)
                 (raw_dir / f"{src.region}_{stamp}.json").write_text(json.dumps(payload, ensure_ascii=False))
             rows = parse(payload, src.region, possible_as_off)
-            log.info("%s: %d rows, source updated %s", src.region, len(rows), payload.get("lastUpdated"))
             age = age_hours(payload)
-            if age is None or age > max_age_hours:
-                stale.append(src.region)
+            stale = age is None or age > max_age_hours
+            log.info("%s: %d rows, source updated %s", src.region, len(rows), payload.get("lastUpdated"))
+            if stale:
                 log.warning("%s: source is stale (lastUpdated %s)", src.region, payload.get("lastUpdated"))
+            statuses.append(SourceStatus(src.region, src.url, ok=True, rows=len(rows),
+                                         last_updated=payload.get("lastUpdated"), stale=stale))
             all_rows.extend(rows)
+    return all_rows, statuses
 
-    for day in sorted({r.day for r in all_rows}):
-        day_rows = [r for r in all_rows if r.day == day]
-        for region in sorted({r.region for r in day_rows}):
-            write_csv([r for r in day_rows if r.region == region], out_dir / day.isoformat() / f"{region}.csv", delimiter)
-        write_csv(day_rows, out_dir / day.isoformat() / "all.csv", delimiter)
-    if all_rows:
-        write_csv(all_rows, out_dir / "latest.csv", delimiter)
-    return all_rows, stale
+
+def build_daily(rows: list[Row], statuses: list[SourceStatus], now: datetime | None = None) -> dict[str, Any]:
+    """The inter-regional summary: every region's rows grouped by date, plus source status."""
+    now = now or datetime.now(KYIV)
+    validate(rows)
+    ordered = sorted(rows, key=lambda r: (r.day, r.region, group_key(r.group)))
+    days: dict[str, list[list[Any]]] = {}
+    for r in ordered:
+        days.setdefault(r.day.isoformat(), []).append([r.day.isoformat(), r.region, r.group, *r.codes])
+    return {
+        "generatedAt": now.isoformat(timespec="seconds"),
+        "timezone": "Europe/Kyiv",
+        "codes": {"0": "on", "1": "off", "2": "off first half of hour", "3": "off second half of hour"},
+        "columns": HEADER,
+        "days": days,
+        "sources": [asdict(s) for s in statuses],
+    }
+
+
+def write_outputs(rows: list[Row], statuses: list[SourceStatus], out_dir: Path, delimiter: str = ",") -> None:
+    """Overwrite out/daily.json and out/latest.csv. No per-day history is kept here."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    daily = build_daily(rows, statuses)
+    (out_dir / "daily.json").write_text(json.dumps(daily, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    write_csv(rows, out_dir / "latest.csv", delimiter)
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Community GitHub outage data -> CSV")
-    ap.add_argument("--out", type=Path, default=Path("data"))
+    ap = argparse.ArgumentParser(description="Community GitHub outage data -> daily.json + latest.csv")
+    ap.add_argument("--out", type=Path, default=Path("out"))
     ap.add_argument("--raw", type=Path, default=None, help="folder to keep raw JSON snapshots")
-    ap.add_argument("--tab", action="store_true", help="tab-separated instead of comma")
+    ap.add_argument("--tab", action="store_true", help="tab-separated CSV instead of comma")
     ap.add_argument("--possible-as-off", action="store_true",
                     help="code possible outages (maybe/mfirst/msecond) as off instead of on")
     ap.add_argument("--max-age", type=float, default=24.0,
@@ -169,11 +200,15 @@ def main() -> None:
     ap.add_argument("--fail-on-stale", action="store_true", help="exit with code 1 if any source is stale")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    rows, stale = scrape(args.out, args.raw, "\t" if args.tab else ",", args.possible_as_off,
-                         max_age_hours=args.max_age)
+    rows, statuses = collect(args.raw, args.possible_as_off, max_age_hours=args.max_age)
+    if not rows:
+        log.error("no rows collected; outputs left unchanged")
+        raise SystemExit(1)
+    write_outputs(rows, statuses, args.out, "\t" if args.tab else ",")
     log.info("total %d rows", len(rows))
+    stale = [s.region for s in statuses if s.stale or not s.ok]
     if stale:
-        log.warning("stale sources: %s", ", ".join(stale))
+        log.warning("stale or failed sources: %s", ", ".join(stale))
         if args.fail_on_stale:
             raise SystemExit(1)
 

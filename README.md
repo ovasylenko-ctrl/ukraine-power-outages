@@ -33,20 +33,38 @@ Schedules are read from community repos that publish the same JSON format
 Value mapping: `yes` 0, `no` 1, `first` 2, `second` 3. Possible outages
 (`maybe`, `mfirst`, `msecond`) are written as 0 unless `--possible-as-off` is set.
 
-## Run
+## Outputs
 
-    python -m scrapers.github_sources --out data [--tab] [--possible-as-off] [--raw raw] \
+GitHub keeps only the current snapshot, no history. Every 15 minutes the workflow
+(`.github/workflows/update.yml`) collects all regions and force-pushes a single commit to the
+`data` branch with:
+
+- [`daily.json`](https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/daily.json):
+  inter-regional summary, `days["YYYY-MM-DD"]` holds rows shaped like the CSV, plus
+  `generatedAt`, `columns`, `codes` and per-source status (`ok`, `stale`, `lastUpdated`)
+- [`latest.csv`](https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/latest.csv):
+  the same rows as CSV
+
+The data branch is replaced only when the schedules changed.
+
+## History in Google Sheets
+
+`appsscript/Code.gs` runs once a day between 23:00 and 24:00 Kyiv time, reads `daily.json`
+and appends that day's rows to the `History` sheet (re-runs replace the day). Each run is
+logged in the `Runs` sheet with any stale or failed sources.
+
+Setup: open the spreadsheet, Extensions > Apps Script, paste `Code.gs` and `appsscript.json`
+(enable "Show appsscript.json" in Project Settings), run `installTrigger` once and approve.
+
+## Run locally
+
+    python -m scrapers.github_sources --out out [--tab] [--possible-as-off] [--raw raw] \
         [--max-age 24] [--fail-on-stale]
 
-Writes `data/<date>/<Region>.csv`, `data/<date>/all.csv` and `data/latest.csv`.
+A source whose `lastUpdated` is older than `--max-age` hours is logged as stale;
+`--fail-on-stale` makes the run exit with code 1.
 
 ## Development
 
     pip install -r requirements.txt
     python -m pytest
-
-A source whose `lastUpdated` is older than `--max-age` hours is logged as stale;
-`--fail-on-stale` makes the run exit with code 1.
-
-The workflow in `.github/workflows/update.yml` runs every 15 minutes and commits `data/`
-only when a file changed, so git history keeps every schedule version.

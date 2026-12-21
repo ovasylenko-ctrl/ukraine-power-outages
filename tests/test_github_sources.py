@@ -67,3 +67,19 @@ def test_age_hours():
     assert age_hours({"lastUpdated": "2026-12-21T09:00:00"}, now) == 3
     assert age_hours({}, now) is None
     assert age_hours({"lastUpdated": "garbage"}, now) is None
+
+
+def test_build_daily_groups_rows_by_date():
+    from datetime import datetime
+
+    from scrapers.github_sources import KYIV, SourceStatus, build_daily
+
+    rows = parse(load("dtek_kyiv.json"), "Kyiv") + parse(load("eos_volyn.json"), "Volynska")
+    status = [SourceStatus("Kyiv", "u", ok=True, rows=2), SourceStatus("Volynska", "u", ok=False, error="x")]
+    daily = build_daily(rows, status, now=datetime(2026, 12, 21, 23, 0, tzinfo=KYIV))
+    assert daily["generatedAt"] == "2026-12-21T23:00:00+02:00"
+    assert daily["columns"][:4] == ["Date", "Region", "Group", "00"]
+    day = daily["days"]["2026-12-21"]
+    assert [r[1] for r in day] == ["Kyiv", "Kyiv", "Volynska", "Volynska", "Volynska"]
+    assert day[0][:3] == ["2026-12-21", "Kyiv", "1.1"] and len(day[0]) == 27
+    assert daily["sources"][1]["ok"] is False
