@@ -1,12 +1,18 @@
 name: Update outage schedules
 
-# Every 15 minutes: collect all regions, then publish out/daily.json and out/latest.csv
+# Once a day, 21:00-22:00 Kyiv time: collect all regions, then publish
+#   regions/<Region>.json, daily.json (inter-regional), latest.csv
 # to the `data` branch as ONE commit that replaces the previous one (force-push).
-# The branch never grows, so GitHub holds no history; history lives in Google Sheets.
+# The branch never grows, so GitHub holds no history; history lives in Google Sheets,
+# where the Apps Script reads daily.json at 23:00 Kyiv.
+#
+# GitHub cron is UTC and Kyiv is UTC+2 in winter, UTC+3 in summer, so the cron fires
+# every 30 min from 18:00 to 19:30 UTC and the gate step lets through only runs that land
+# in 21:00-21:59 Kyiv (two attempts in either season, in case one is delayed or fails).
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "0,30 18,19 * * *"
   workflow_dispatch:
 
 permissions:
@@ -21,34 +27,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Only between 21:00 and 22:00 Kyiv (manual runs always pass)
+        id: gate
+        run: |
+          hour=$(TZ=Europe/Kyiv date +%H)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$hour" = "21" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Kyiv hour is $hour, skipping"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
         with:
           python-version: "3.12"
           cache: pip
 
       - run: pip install -r requirements.txt
+        if: steps.gate.outputs.run == 'true'
 
       - run: python -m pytest -q
+        if: steps.gate.outputs.run == 'true'
 
       - name: Collect schedules
+        if: steps.gate.outputs.run == 'true'
         run: python -m scrapers.github_sources --out out
 
       - name: Publish to data branch (single commit, no history)
+        if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if git fetch -q --depth=1 origin data 2>/dev/null \
-             && git show FETCH_HEAD:latest.csv > /tmp/prev.csv 2>/dev/null \
-             && cmp -s out/latest.csv /tmp/prev.csv; then
-            echo "No schedule changes"
-            exit 0
-          fi
           cd out
           git init -q -b data
           git config user.name "github-actions[bot]"
           git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
-          git add daily.json latest.csv
+          git add regions daily.json latest.csv
           git commit -q -m "data: $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M') Kyiv"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data

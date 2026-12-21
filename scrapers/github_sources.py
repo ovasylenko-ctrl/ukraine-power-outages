@@ -162,34 +162,55 @@ def collect(raw_dir: Path | None = None, possible_as_off: bool = False,
     return all_rows, statuses
 
 
-def build_daily(rows: list[Row], statuses: list[SourceStatus], now: datetime | None = None) -> dict[str, Any]:
-    """The inter-regional summary: every region's rows grouped by date, plus source status."""
-    now = now or datetime.now(KYIV)
+def _days(rows: list[Row]) -> dict[str, list[list[Any]]]:
     validate(rows)
-    ordered = sorted(rows, key=lambda r: (r.day, r.region, group_key(r.group)))
     days: dict[str, list[list[Any]]] = {}
-    for r in ordered:
+    for r in sorted(rows, key=lambda r: (r.day, r.region, group_key(r.group))):
         days.setdefault(r.day.isoformat(), []).append([r.day.isoformat(), r.region, r.group, *r.codes])
+    return days
+
+
+def _envelope(now: datetime) -> dict[str, Any]:
     return {
         "generatedAt": now.isoformat(timespec="seconds"),
         "timezone": "Europe/Kyiv",
         "codes": {"0": "on", "1": "off", "2": "off first half of hour", "3": "off second half of hour"},
         "columns": HEADER,
-        "days": days,
-        "sources": [asdict(s) for s in statuses],
     }
 
 
+def build_region(region: str, rows: list[Row], status: SourceStatus, now: datetime | None = None) -> dict[str, Any]:
+    """One region's schedule: regions/<Region>.json."""
+    now = now or datetime.now(KYIV)
+    return {"region": region, **_envelope(now), "days": _days(rows), "source": asdict(status)}
+
+
+def build_daily(rows: list[Row], statuses: list[SourceStatus], now: datetime | None = None) -> dict[str, Any]:
+    """The inter-regional summary: every region's rows grouped by date, plus source status."""
+    now = now or datetime.now(KYIV)
+    return {**_envelope(now), "days": _days(rows), "sources": [asdict(s) for s in statuses]}
+
+
 def write_outputs(rows: list[Row], statuses: list[SourceStatus], out_dir: Path, delimiter: str = ",") -> None:
-    """Overwrite out/daily.json and out/latest.csv. No per-day history is kept here."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    daily = build_daily(rows, statuses)
-    (out_dir / "daily.json").write_text(json.dumps(daily, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    """Overwrite out/regions/<Region>.json, out/daily.json and out/latest.csv. No history is kept."""
+    now = datetime.now(KYIV)
+    regions_dir = out_dir / "regions"
+    regions_dir.mkdir(parents=True, exist_ok=True)
+    for status in statuses:
+        if not status.ok:
+            continue  # keep no file rather than an empty one; daily.json still reports the failure
+        region_rows = [r for r in rows if r.region == status.region]
+        dump_json(build_region(status.region, region_rows, status, now), regions_dir / f"{status.region}.json")
+    dump_json(build_daily(rows, statuses, now), out_dir / "daily.json")
     write_csv(rows, out_dir / "latest.csv", delimiter)
 
 
+def dump_json(obj: Any, path: Path) -> None:
+    path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Community GitHub outage data -> daily.json + latest.csv")
+    ap = argparse.ArgumentParser(description="Community GitHub outage data -> regions/*.json, daily.json, latest.csv")
     ap.add_argument("--out", type=Path, default=Path("out"))
     ap.add_argument("--raw", type=Path, default=None, help="folder to keep raw JSON snapshots")
     ap.add_argument("--tab", action="store_true", help="tab-separated CSV instead of comma")

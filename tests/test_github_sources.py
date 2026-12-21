@@ -83,3 +83,18 @@ def test_build_daily_groups_rows_by_date():
     assert [r[1] for r in day] == ["Kyiv", "Kyiv", "Volynska", "Volynska", "Volynska"]
     assert day[0][:3] == ["2026-12-21", "Kyiv", "1.1"] and len(day[0]) == 27
     assert daily["sources"][1]["ok"] is False
+
+
+def test_write_outputs_per_region_files(tmp_path):
+    from scrapers.github_sources import SourceStatus, write_outputs
+
+    rows = parse(load("dtek_kyiv.json"), "Kyiv") + parse(load("eos_volyn.json"), "Volynska")
+    statuses = [SourceStatus("Kyiv", "u", ok=True, rows=2), SourceStatus("Volynska", "u", ok=True, rows=3),
+                SourceStatus("Lvivska", "u", ok=False, error="timeout")]
+    write_outputs(rows, statuses, tmp_path)
+    assert sorted(p.name for p in (tmp_path / "regions").iterdir()) == ["Kyiv.json", "Volynska.json"]
+    kyiv = json.loads((tmp_path / "regions" / "Kyiv.json").read_text(encoding="utf-8"))
+    assert kyiv["region"] == "Kyiv" and len(kyiv["days"]["2026-12-21"]) == 2 and kyiv["source"]["ok"] is True
+    daily = json.loads((tmp_path / "daily.json").read_text(encoding="utf-8"))
+    assert len(daily["days"]["2026-12-21"]) == 5 and len(daily["sources"]) == 3
+    assert (tmp_path / "latest.csv").exists()

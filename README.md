@@ -35,17 +35,21 @@ Value mapping: `yes` 0, `no` 1, `first` 2, `second` 3. Possible outages
 
 ## Outputs
 
-GitHub keeps only the current snapshot, no history. Every 15 minutes the workflow
-(`.github/workflows/update.yml`) collects all regions and force-pushes a single commit to the
-`data` branch with:
+GitHub keeps only the current snapshot, no history. Once a day, between 21:00 and 22:00
+Kyiv time, the workflow (`.github/workflows/update.yml`) collects all regions and
+force-pushes a single commit to the `data` branch with:
 
-- [`daily.json`](https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/daily.json):
-  inter-regional summary, `days["YYYY-MM-DD"]` holds rows shaped like the CSV, plus
-  `generatedAt`, `columns`, `codes` and per-source status (`ok`, `stale`, `lastUpdated`)
-- [`latest.csv`](https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/latest.csv):
-  the same rows as CSV
+| File | URL | Content |
+| --- | --- | --- |
+| `regions/<Region>.json` | `https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/regions/Kyiv.json` | One region: `region`, `generatedAt`, `columns`, `days`, `source` status |
+| `daily.json` | `https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/daily.json` | All regions: `generatedAt`, `columns`, `days`, `sources` status list |
+| `latest.csv` | `https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/latest.csv` | All regions as CSV |
 
-The data branch is replaced only when the schedules changed.
+`days` maps `YYYY-MM-DD` to rows shaped like the CSV:
+`["2026-12-21", "Kyiv", "1.1", 0, 0, ...]`. Region names are the `Region` values listed in
+`scrapers/github_sources.py`. A region whose source failed has no file that day and is
+reported with `ok: false` in `daily.json`. Run the workflow by hand (Actions > Run workflow)
+to refresh at any other time.
 
 ## History in Google Sheets
 
