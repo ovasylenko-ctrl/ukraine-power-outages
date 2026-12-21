@@ -11,6 +11,7 @@ All sources below publish the same JSON shape (originally DTEK's site format):
 - Hour "1" = 00:00-01:00 ... "24" = 23:00-24:00.
 - Values (from preset.time_type): yes = power on, no = off, first = off first 30 min,
   second = off second 30 min, maybe / mfirst / msecond = POSSIBLE outage (whole / first / second half).
+  Possible outages are coded as off (1 / 2 / 3) by default.
 
 Hourly codes written to CSV: 0 on, 1 off, 2 off first half, 3 off second half.
 """
@@ -85,7 +86,7 @@ def value_map(possible_as_off: bool) -> dict[str, int]:
     return {**DEFINITE, **(POSSIBLE_AS_OFF if possible_as_off else POSSIBLE_AS_ON)}
 
 
-def parse(payload: dict[str, Any], region: str, possible_as_off: bool = False) -> list[Row]:
+def parse(payload: dict[str, Any], region: str, possible_as_off: bool = True) -> list[Row]:
     vmap = value_map(possible_as_off)
     rows: list[Row] = []
     for ts, groups in payload.get("fact", {}).get("data", {}).items():
@@ -133,7 +134,7 @@ class SourceStatus:
     error: str | None = None
 
 
-def collect(raw_dir: Path | None = None, possible_as_off: bool = False,
+def collect(raw_dir: Path | None = None, possible_as_off: bool = True,
             sources: list[Source] = SOURCES, max_age_hours: float = 24.0) -> tuple[list[Row], list[SourceStatus]]:
     """Fetch and parse every source. A failing source is recorded and skipped."""
     stamp = datetime.now(KYIV).strftime("%Y%m%dT%H%M%S")
@@ -214,14 +215,14 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("out"))
     ap.add_argument("--raw", type=Path, default=None, help="folder to keep raw JSON snapshots")
     ap.add_argument("--tab", action="store_true", help="tab-separated CSV instead of comma")
-    ap.add_argument("--possible-as-off", action="store_true",
-                    help="code possible outages (maybe/mfirst/msecond) as off instead of on")
+    ap.add_argument("--possible-as-on", action="store_true",
+                    help="code possible outages (maybe/mfirst/msecond) as on (default: off, i.e. 1/2/3)")
     ap.add_argument("--max-age", type=float, default=24.0,
                     help="hours after which a source's lastUpdated counts as stale (default 24)")
     ap.add_argument("--fail-on-stale", action="store_true", help="exit with code 1 if any source is stale")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    rows, statuses = collect(args.raw, args.possible_as_off, max_age_hours=args.max_age)
+    rows, statuses = collect(args.raw, not args.possible_as_on, max_age_hours=args.max_age)
     if not rows:
         log.error("no rows collected; outputs left unchanged")
         raise SystemExit(1)

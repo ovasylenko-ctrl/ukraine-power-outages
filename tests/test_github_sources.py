@@ -40,8 +40,8 @@ def test_eos_volyn_fixture_matches_operator_image():
 
 def test_oe_poltava_possible_outages():
     data = load("oe_poltava.json")
-    on = by_group(parse(data, "Poltavska"))["1.1"]
-    off = by_group(parse(data, "Poltavska", possible_as_off=True))["1.1"]
+    off = by_group(parse(data, "Poltavska"))["1.1"]  # default: possible = off
+    on = by_group(parse(data, "Poltavska", possible_as_off=False))["1.1"]
     assert (on[11], on[18], on[23]) == (0, 0, 0)
     assert (off[11], off[18], off[23]) == (2, 3, 3)
     assert on[9:11] == off[9:11] == (3, 1)

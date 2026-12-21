@@ -187,7 +187,7 @@ DSO publications  ->  community collectors (GitHub)  ->  this pipeline  ->  JSON
    | `no` | Світла немає (power off) | 1 |
    | `first` | Off for the first 30 min | 2 |
    | `second` | Off for the second 30 min | 3 |
-   | `maybe`, `mfirst`, `msecond` | Possible outage (whole hour / first / second half) | 0 by default; 1 / 2 / 3 with `--possible-as-off` |
+   | `maybe`, `mfirst`, `msecond` | Possible outage (whole hour / first / second half) | 1 / 2 / 3 (treated as off); 0 with `--possible-as-on` |
 
 3. **Date handling.** Day keys are converted from Unix time to the calendar date in
    `Europe/Kyiv`. Hours are local clock hours, so a daylight-saving changeover day still has 24 columns.
@@ -218,8 +218,9 @@ Users should read these before analysing or presenting the data.
 - **Upstream refresh rates differ.** Some repositories refresh every few minutes, others once
   a night. Check `sources[].last_updated` and `stale` before using a region's data for a given day.
 - **"Possible outage" values** (`maybe`, `mfirst`, `msecond`) are published by some DSOs
-  (for example Poltava and Ternopil). By default they are coded as power ON, which understates
-  outage risk in those regions.
+  (for example Poltava and Ternopil). They are coded as power OFF (conservative), so planned
+  outage hours in those regions are an upper bound and the codes do not distinguish
+  "possible" from "definite" outages.
 - **Queue population unknown.** The dataset does not say how many households or facilities
   belong to each queue. Planned outage hours per queue are not a measure of people affected.
 - **No data is not zero.** A region that is missing or `ok: false` on a day has unknown status.
@@ -299,7 +300,7 @@ python -m pytest                                     # unit tests on saved upstr
 python -m scrapers.github_sources --out out          # writes out/regions/*.json, out/daily.json, out/latest.csv
 ```
 
-Options: `--tab` (tab-separated CSV), `--possible-as-off`, `--raw raw` (keep raw upstream
+Options: `--tab` (tab-separated CSV, default is comma), `--possible-as-on`, `--raw raw` (keep raw upstream
 JSON), `--max-age 24` (staleness threshold in hours), `--fail-on-stale` (exit 1 if any
 source is stale or failed).
 
