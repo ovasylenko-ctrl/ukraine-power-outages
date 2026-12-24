@@ -173,7 +173,7 @@ aggregated measures such as planned outage hours, not on queue IDs.
 ```
 DSO publications  ->  community collectors (GitHub)  ->  this pipeline  ->  JSON / CSV  ->  Google Sheets
 (sites, images,       harmonise to a shared JSON      fetch, recode,     data branch     23:00 daily
- Telegram, APIs)      every few minutes to hourly     validate, publish  21:00-22:00
+ Telegram, APIs)      every few minutes to hourly     validate, publish  hourly     
 ```
 
 1. **Acquisition.** Upstream community repositories scrape DSO publications and publish them
