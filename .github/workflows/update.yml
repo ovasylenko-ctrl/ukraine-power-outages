@@ -1,19 +1,25 @@
 name: Update outage schedules
 
-# Once a day, 21:00-22:00 Kyiv time: collect all regions, then publish
+# Collect all regions and publish to the `data` branch as ONE commit that replaces the
+# previous one (force-push), so GitHub holds no schedule history:
 #   regions/<Region>.json, daily.json (inter-regional), latest.csv
-# to the `data` branch as ONE commit that replaces the previous one (force-push).
-# The branch never grows, so GitHub holds no history; history lives in Google Sheets,
-# where the Apps Script reads daily.json at 23:00 Kyiv.
+#   backfill/<YYYY-MM-DD>.json   days rebuilt from upstream git history (kept 14 days)
+# Google Sheets keeps the history: the Apps Script reads daily.json at 23:00 Kyiv.
 #
-# GitHub cron is UTC and Kyiv is UTC+2 in winter, UTC+3 in summer, so the cron fires
-# every 30 min from 18:00 to 19:30 UTC and the gate step lets through only runs that land
-# in 21:00-21:59 Kyiv (two attempts in either season, in case one is delayed or fails).
+# Runs hourly. GitHub delays scheduled runs on quiet repos by hours and sometimes drops them
+# (on 22-23.12.2026 the 18:00-19:30 UTC runs started at 22:30-00:00 UTC), so a single
+# evening slot is not reliable. Hourly runs keep daily.json fresh whatever the delay.
+# Minute 17 avoids the top-of-hour load peak.
 
 on:
   schedule:
-    - cron: "0,30 18,19 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
+    inputs:
+      backfill_dates:
+        description: "Rebuild past days from upstream git history (space-separated YYYY-MM-DD)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -25,40 +31,48 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - name: Only between 21:00 and 22:00 Kyiv (manual runs always pass)
-        id: gate
-        run: |
-          hour=$(TZ=Europe/Kyiv date +%H)
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$hour" = "21" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Kyiv hour is $hour, skipping"
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@v4
-        if: steps.gate.outputs.run == 'true'
 
       - uses: actions/setup-python@v5
-        if: steps.gate.outputs.run == 'true'
         with:
           python-version: "3.12"
           cache: pip
 
       - run: pip install -r requirements.txt
-        if: steps.gate.outputs.run == 'true'
 
       - run: python -m pytest -q
-        if: steps.gate.outputs.run == 'true'
 
       - name: Collect schedules
-        if: steps.gate.outputs.run == 'true'
         run: python -m scrapers.github_sources --out out
 
+      - name: Keep recent backfill files from the data branch
+        run: |
+          mkdir -p out/backfill
+          if git fetch -q --depth=1 origin data 2>/dev/null; then
+            cutoff=$(TZ=Europe/Kyiv date -d '14 days ago' +%F)
+            for f in $(git ls-tree --name-only FETCH_HEAD backfill/ 2>/dev/null); do
+              day=$(basename "$f" .json)
+              if [[ "$day" > "$cutoff" || "$day" == "$cutoff" ]]; then
+                git show "FETCH_HEAD:$f" > "out/$f"
+              fi
+            done
+          fi
+
+      - name: Rebuild requested days
+        if: github.event_name == 'workflow_dispatch' && inputs.backfill_dates != ''
+        env:
+          DATES: ${{ inputs.backfill_dates }}
+        run: |
+          args=()
+          for d in $DATES; do
+            [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "bad date: $d"; exit 1; }
+            args+=(--date "$d")
+          done
+          python -m scrapers.backfill "${args[@]}" --out out/backfill
+
       - name: Publish to data branch (single commit, no history)
-        if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -66,6 +80,6 @@ jobs:
           git init -q -b data
           git config user.name "github-actions[bot]"
           git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
-          git add regions daily.json latest.csv
+          git add -A
           git commit -q -m "data: $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M') Kyiv"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data

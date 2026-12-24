@@ -4,27 +4,67 @@
  * Setup (once): Extensions > Apps Script in the target spreadsheet, paste this file and
  * appsscript.json, run installTrigger() and approve the permissions.
  * The trigger calls archiveToday() every day between 23:00 and 24:00 Kyiv time.
+ * archiveToday() also catches up: any of the previous CATCH_UP_DAYS days missing from
+ * History is filled from backfill/<date>.json, if the GitHub workflow has rebuilt it.
  *
  * Sheet "History": Date, Region, Group, 00..23, SnapshotAt  (one row per region/group/day)
  * Sheet "Runs":    RunAt, Date, Rows, SnapshotAt, Stale or failed sources, Status
  */
-const DAILY_URL =
-  'https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/daily.json';
+const BASE_URL = 'https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/';
+const DAILY_URL = BASE_URL + 'daily.json';
+const CATCH_UP_DAYS = 14;
 const TZ = 'Europe/Kyiv';
 const HISTORY_SHEET = 'History';
 const RUNS_SHEET = 'Runs';
 
 function archiveToday() {
-  archiveDate(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'));
+  const today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  let error = null;
+  try {
+    archiveDate(today);
+  } catch (e) {
+    error = e;
+  }
+  catchUp_(today);
+  if (error) throw error;
+}
+
+/** Fills days missing from History with backfill/<date>.json where one exists. */
+function catchUp_(today) {
+  const have = archivedDays_();
+  const first = Object.keys(have).sort()[0]; // never reach back before the archive began
+  if (!first) return;
+  for (let i = 1; i <= CATCH_UP_DAYS; i++) {
+    const day = Utilities.formatDate(new Date(Date.now() - i * 86400000), TZ, 'yyyy-MM-dd');
+    if (day >= today || day < first || have[day]) continue;
+    try {
+      archiveDate(day);
+    } catch (e) {
+      // no backfill for that day yet; already logged in Runs
+    }
+  }
+}
+
+function archivedDays_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HISTORY_SHEET);
+  const days = {};
+  if (!sheet || sheet.getLastRow() < 2) return days;
+  sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getDisplayValues()
+    .forEach(function (r) { if (/^\d{4}-\d{2}-\d{2}$/.test(r[0])) days[r[0]] = true; });
+  return days;
 }
 
 /** Writes one day's rows; re-running for the same day replaces that day's rows. */
 function archiveDate(day) {
   const runAt = Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ss");
   try {
-    const daily = fetchDaily_();
-    const rows = (daily.days || {})[day] || [];
-    if (!rows.length) throw new Error('daily.json has no rows for ' + day);
+    let daily = fetchJson_(DAILY_URL);
+    let rows = (daily && daily.days && daily.days[day]) || [];
+    if (!rows.length) {
+      daily = fetchJson_(BASE_URL + 'backfill/' + day + '.json');
+      rows = (daily && daily.days && daily.days[day]) || [];
+    }
+    if (!rows.length) throw new Error('no rows for ' + day + ' in daily.json or backfill/' + day + '.json');
 
     const sheet = getSheet_(HISTORY_SHEET, daily.columns.concat(['SnapshotAt']));
     deleteDay_(sheet, day);
@@ -41,10 +81,12 @@ function archiveDate(day) {
   }
 }
 
-function fetchDaily_() {
-  const resp = UrlFetchApp.fetch(DAILY_URL + '?t=' + Date.now(), { muteHttpExceptions: true });
+/** Returns parsed JSON, null on 404, throws on other HTTP errors. */
+function fetchJson_(url) {
+  const resp = UrlFetchApp.fetch(url + '?t=' + Date.now(), { muteHttpExceptions: true });
+  if (resp.getResponseCode() === 404) return null;
   if (resp.getResponseCode() !== 200) {
-    throw new Error('HTTP ' + resp.getResponseCode() + ' fetching daily.json');
+    throw new Error('HTTP ' + resp.getResponseCode() + ' fetching ' + url);
   }
   return JSON.parse(resp.getContentText());
 }

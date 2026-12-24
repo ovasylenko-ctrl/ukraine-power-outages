@@ -8,7 +8,7 @@ Kyiv city, harmonised into one tabular format, refreshed daily and archived as a
 | **Geographic coverage** | Ukraine, 22 admin-1 units (21 oblasts + Kyiv city), see [Coverage](#coverage) |
 | **Unit of analysis** | Date x admin-1 unit x outage queue (черга / підчерга) |
 | **Temporal resolution** | 24 hourly values per day, each encoding a half-hour split |
-| **Update frequency** | Daily, 21:00-22:00 Kyiv time (EET/EEST); manual refresh on demand |
+| **Update frequency** | Hourly (GitHub Actions); daily snapshot archived at 23:00 Kyiv time (EET/EEST) |
 | **Historical archive** | Google Sheets, appended daily at 23:00 Kyiv time |
 | **Formats** | JSON (per region and national), CSV |
 | **Status** | Operational pilot; community-sourced, not an official operator release |
@@ -61,6 +61,7 @@ All files are on the `data` branch and are replaced at every refresh (no history
 | National daily (JSON) | `https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/daily.json` | All regions, rows grouped by date, source status per region |
 | Regional daily (JSON) | `https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/regions/<Region>.json` | One region, e.g. `regions/Kyiv.json`, `regions/Lvivska.json` |
 | National daily (CSV) | `https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/latest.csv` | All regions, one row per date x region x queue |
+| Rebuilt days (JSON) | `https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/backfill/<YYYY-MM-DD>.json` | Past days rebuilt from upstream git history, same shape as `daily.json`, kept 14 days |
 | Time series | Google Sheets (`History` sheet), access on request | All archived days |
 
 `<Region>` takes the values in the `Region` column of the [Coverage](#coverage) table.
@@ -195,10 +196,15 @@ DSO publications  ->  community collectors (GitHub)  ->  this pipeline  ->  JSON
    and logged. A source that cannot be fetched is skipped and reported with `ok: false`, and the
    other regions are still published.
 5. **Freshness check.** A source whose upstream `lastUpdated` is more than 24 hours old is flagged `stale`.
-6. **Publication.** Daily, 21:00-22:00 Kyiv time, the per-region files, `daily.json` and
-   `latest.csv` are force-pushed to the `data` branch as a single commit.
+6. **Publication.** Every hour the per-region files, `daily.json` and `latest.csv` are
+   force-pushed to the `data` branch as a single commit. GitHub can delay scheduled runs by
+   several hours, so the most recent run before 23:00 is the one archived.
 7. **Archiving.** At 23:00 Kyiv time a Google Apps Script appends that day's rows from
-   `daily.json` to the archive. The 21:00 snapshot is taken as the day's final schedule.
+   `daily.json` to the archive. That snapshot is taken as the day's final schedule.
+8. **Recovery.** Upstream repositories commit every update, so a missed day can be rebuilt
+   from their git history as it stood at a chosen Kyiv time (default 21:30) with
+   `scrapers/backfill.py`. Rebuilt days are published under `backfill/` and the Apps Script
+   picks them up on its next run. `SnapshotAt` then shows the rebuild time.
 
 ---
 
@@ -210,7 +216,8 @@ Users should read these before analysing or presenting the data.
   stabilisation outages, local network faults and schedules cancelled at short notice are not
   captured. Actual supply may be better or worse than shown.
 - **Schedules change during the day.** DSOs often revise schedules after publication. The archive
-  holds one snapshot per day (the 21:00-22:00 run). Earlier versions from the same day are not kept.
+  holds one snapshot per day (the last hourly run before 23:00 Kyiv). Earlier versions from the
+  same day are not kept. `SnapshotAt` records which version was archived.
 - **Secondary sources.** All data passes through independent community collectors. Parsing
   errors (for example, reading schedule images) can occur upstream. Spot checks against DSO
   publications are recommended. On 21.12.2026 the Volyn rows matched Volynoblenergo's own
@@ -262,6 +269,8 @@ cover the upstream data.
 | `Runs` | One row per archive run: `RunAt, Date, Rows, SnapshotAt, Stale or failed sources, Status` |
 
 - A trigger runs `archiveToday()` daily between 23:00 and 24:00 Kyiv time.
+- It then catches up: any of the previous 14 days missing from `History` (back to the first
+  archived day) is filled from `backfill/<date>.json` if one has been published.
 - Re-running the same day replaces that day's rows, so the archive has no duplicates.
 - `Date`, `Region` and `Group` are stored as plain text.
 - Capacity: about 318 rows x 28 columns a day, or about 3.2 million cells a year. Google Sheets
@@ -279,9 +288,10 @@ still in `daily.json`, run `archiveDate('YYYY-MM-DD')`.
 
 | Component | Schedule (Kyiv time) | Where |
 | --- | --- | --- |
-| Collect and publish | Daily 21:00-22:00 (cron fires 18:00-19:30 UTC; a gate step keeps the run at 21:xx Kyiv) | `.github/workflows/update.yml` |
+| Collect and publish | Hourly at :17 UTC (GitHub may delay or skip runs on quiet repos) | `.github/workflows/update.yml` |
 | Archive to Sheets | Daily 23:00-24:00 | Apps Script trigger |
 | Manual refresh | Any time: Actions > Update outage schedules > Run workflow | GitHub |
+| Recover missed days | Run workflow with `backfill_dates`, e.g. `2026-12-22 2026-12-23`; the Apps Script archives them on its next run | GitHub + Apps Script |
 
 **Monitoring:** failed workflow runs show in the Actions tab and email the repository
 owner. Archive runs and stale or failed sources are listed in the `Runs` sheet.
@@ -308,9 +318,10 @@ source is stale or failed).
 | --- | --- |
 | `scrapers/common.py` | Row model, hourly encoding, validation, CSV writer |
 | `scrapers/github_sources.py` | Source list, parser, JSON builders, CLI |
+| `scrapers/backfill.py` | Rebuilds a past day from upstream git history |
 | `appsscript/` | Google Sheets archive script and manifest |
 | `tests/` | Unit tests and upstream fixtures |
-| `.github/workflows/update.yml` | Daily collection and publication |
+| `.github/workflows/update.yml` | Hourly collection, publication and on-demand backfill |
 
 ---
 
