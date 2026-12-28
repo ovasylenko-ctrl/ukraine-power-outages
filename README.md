@@ -287,6 +287,21 @@ appsscript.json" in Project Settings and paste `appsscript/appsscript.json`. Run
 `installTrigger` once and approve the permissions. To backfill or repair a day while it is
 still in `daily.json`, run `archiveDate('YYYY-MM-DD')`.
 
+### Standalone alternative: outage-data-ua only
+
+`appsscript/outage-data-ua/Code.gs` reads
+[uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua) directly,
+without this repository's workflow or `daily.json`. It covers the regions above except
+Vinnytska, which that source does not publish. Column layout and hourly codes are the same as
+`History`; rows go to the `OutageDataUA` sheet and runs to `OutageDataUA_Runs`.
+
+- **Setup:** paste the file and its `appsscript.json` into Extensions > Apps Script, run
+  `updateOutageDataUa` for today's data and `installOutageDataUaTrigger` for the daily run
+  between 23:00 and 24:00 Kyiv time.
+- Re-running replaces today's rows. A region whose file cannot be fetched keeps its earlier rows.
+- It has no backfill: a day with no successful run is not recovered later.
+- Values can differ from `History` where the main pipeline uses another upstream repository.
+
 ---
 
 ## Operations
@@ -325,6 +340,7 @@ source is stale or failed).
 | `scrapers/github_sources.py` | Source list, parser, JSON builders, CLI |
 | `scrapers/backfill.py` | Rebuilds a past day from upstream git history |
 | `appsscript/` | Google Sheets archive script and manifest |
+| `appsscript/outage-data-ua/` | Standalone Google Sheets parser for outage-data-ua only |
 | `tests/` | Unit tests and upstream fixtures |
 | `.github/workflows/update.yml` | Hourly collection, publication and on-demand backfill |
 
