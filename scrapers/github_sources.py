@@ -57,6 +57,10 @@ SOURCES: list[Source] = [
     Source("Kyivska", DTEK, "data/kyiv-region.json"),
     Source("Dnipropetrovska", DTEK, "data/dnipro.json"),
     Source("Odeska", DTEK, "data/odesa.json"),
+    # Moved from OE on 28.12.2026: OE stopped updating these files after 23-25.12.2026.
+    Source("Lvivska", DTEK, "data/lviv.json"),
+    Source("Rivnenska", DTEK, "data/rivne.json"),
+    Source("Zakarpatska", DTEK, "data/zakarpattia.json"),
     Source("Vinnytska", EOS, "data/Vinnytsiaoblenerho.json"),
     Source("Volynska", EOS, "data/Volynoblenerho.json"),
     Source("Kirovohradska", EOS, "data/Kirovohradoblenerho.json"),
@@ -67,12 +71,9 @@ SOURCES: list[Source] = [
     Source("Chernihivska", OE, "data/Chernihivoblenergo.json"),
     Source("Kharkivska", OE, "data/Kharkivoblenerho.json"),
     Source("Khmelnytska", OE, "data/Khmelnytskoblenerho.json"),
-    Source("Lvivska", OE, "data/Lvivoblenerho.json"),
     Source("Poltavska", OE, "data/Poltavaoblenergo.json"),
     Source("Ivano-Frankivska", OE, "data/Prykarpattiaoblenerho.json"),
-    Source("Rivnenska", OE, "data/Rivneoblenergo.json"),
     Source("Ternopilska", OE, "data/Ternopiloblenerho.json"),
-    Source("Zakarpatska", OE, "data/Zakarpattiaoblenerho.json"),
     Source("Zaporizka", OE, "data/Zaporizhzhiaoblenergo.json"),
     Source("Zhytomyrska", OE, "data/Zhytomyroblenergo.json"),
 ]
@@ -132,6 +133,9 @@ class SourceStatus:
     last_updated: str | None = None
     stale: bool = False
     error: str | None = None
+    # "published" if the source has rows for today (Kyiv), "none" if the source was read
+    # but holds no schedule for today (operator published none), None if not checked.
+    schedule_today: str | None = None
 
 
 def collect(raw_dir: Path | None = None, possible_as_off: bool = True,
@@ -157,8 +161,13 @@ def collect(raw_dir: Path | None = None, possible_as_off: bool = True,
             log.info("%s: %d rows, source updated %s", src.region, len(rows), payload.get("lastUpdated"))
             if stale:
                 log.warning("%s: source is stale (lastUpdated %s)", src.region, payload.get("lastUpdated"))
+            today = datetime.now(KYIV).date()
+            schedule = "published" if any(r.day == today for r in rows) else "none"
+            if schedule == "none":
+                log.info("%s: no schedule for %s in source", src.region, today)
             statuses.append(SourceStatus(src.region, src.url, ok=True, rows=len(rows),
-                                         last_updated=payload.get("lastUpdated"), stale=stale))
+                                         last_updated=payload.get("lastUpdated"), stale=stale,
+                                         schedule_today=schedule))
             all_rows.extend(rows)
     return all_rows, statuses
 

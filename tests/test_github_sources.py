@@ -98,3 +98,11 @@ def test_write_outputs_per_region_files(tmp_path):
     daily = json.loads((tmp_path / "daily.json").read_text(encoding="utf-8"))
     assert len(daily["days"]["2026-12-21"]) == 5 and len(daily["sources"]) == 3
     assert (tmp_path / "latest.csv").exists()
+
+
+def test_lviv_rivne_zakarpattia_from_dtek_repo():
+    by_region = {s.region: s for s in SOURCES}
+    for region, path in [("Lvivska", "data/lviv.json"), ("Rivnenska", "data/rivne.json"),
+                         ("Zakarpatska", "data/zakarpattia.json")]:
+        assert by_region[region].repo == "uapowerguardkit/outage-data-ua"
+        assert by_region[region].path == path

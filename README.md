@@ -121,6 +121,7 @@ in place of the `sources` list.
 | `sources[].ok` | `false` = the upstream file could not be fetched; the region has no rows in this release |
 | `sources[].last_updated` | When the upstream repository last refreshed its data (UTC) |
 | `sources[].stale` | `true` if `last_updated` is more than 24 hours old or missing |
+| `sources[].schedule_today` | `published` = the source has rows for today (Kyiv); `none` = the source was read but holds no schedule for today, i.e. the operator published none |
 
 ---
 
@@ -138,16 +139,16 @@ in place of the `sources` list.
 | Kirovohradska | Kirovohrad | Кіровоградська | UA35 | Kirovohradoblenergo | eos_ua |
 | Kyiv | Kyiv city | м. Київ | UA80 | DTEK Kyiv Electric Networks | outage-data-ua |
 | Kyivska | Kyiv | Київська | UA32 | DTEK Kyiv Regional Electric Networks | outage-data-ua |
-| Lvivska | Lviv | Львівська | UA46 | Lvivoblenergo | OE_OUTAGE_DATA |
+| Lvivska | Lviv | Львівська | UA46 | Lvivoblenergo | outage-data-ua |
 | Mykolaivska | Mykolaiv | Миколаївська | UA48 | Mykolaivoblenergo | eos_ua |
 | Odeska | Odesa | Одеська | UA51 | DTEK Odesa Electric Networks | outage-data-ua |
 | Poltavska | Poltava | Полтавська | UA53 | Poltavaoblenergo | OE_OUTAGE_DATA |
-| Rivnenska | Rivne | Рівненська | UA56 | Rivneoblenergo | OE_OUTAGE_DATA |
+| Rivnenska | Rivne | Рівненська | UA56 | Rivneoblenergo | outage-data-ua |
 | Sumska | Sumy | Сумська | UA59 | Sumyoblenergo | eos_ua |
 | Ternopilska | Ternopil | Тернопільська | UA61 | Ternopiloblenergo | OE_OUTAGE_DATA |
 | Vinnytska | Vinnytsia | Вінницька | UA05 | Vinnytsiaoblenergo | eos_ua |
 | Volynska | Volyn | Волинська | UA07 | Volynoblenergo | eos_ua |
-| Zakarpatska | Zakarpattia | Закарпатська | UA21 | Zakarpattiaoblenergo | OE_OUTAGE_DATA |
+| Zakarpatska | Zakarpattia | Закарпатська | UA21 | Zakarpattiaoblenergo | outage-data-ua |
 | Zaporizka | Zaporizhzhia | Запорізька | UA23 | Zaporizhzhiaoblenergo | OE_OUTAGE_DATA |
 | Zhytomyrska | Zhytomyr | Житомирська | UA18 | Zhytomyroblenergo | OE_OUTAGE_DATA |
 
@@ -230,7 +231,12 @@ Users should read these before analysing or presenting the data.
 - **Queue population unknown.** The dataset does not say how many households or facilities
   belong to each queue. Planned outage hours per queue are not a measure of people affected.
 - **No data is not zero.** A region that is missing or `ok: false` on a day has unknown status.
-  It must not be read as having no outages.
+  It must not be read as having no outages. A region with `schedule_today: none` was checked and
+  the operator published no hourly schedule; it has no rows that day and is listed in the
+  `No schedule published` column of the `Runs` sheet.
+- **Source changes.** On 28.12.2026 Lvivska, Rivnenska and Zakarpatska moved from
+  OE_OUTAGE_DATA to outage-data-ua: OE stopped updating those files after 23-25.12.2026,
+  while outage-data-ua kept checking the operators and recorded no schedule.
 - **Tomorrow's schedule** appears only after the DSO publishes it, usually in the evening, and
   is often revised.
 
@@ -240,8 +246,8 @@ Users should read these before analysing or presenting the data.
 
 | Upstream repository | Maintainer | Regions | Licence / terms |
 | --- | --- | --- | --- |
-| [uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua) | Alexander Tartmin | Kyiv city, Kyivska, Dnipropetrovska, Odeska | MIT for original materials; third-party data "as is", see its DISCLAIMER |
-| [yaroslav2901/OE_OUTAGE_DATA](https://github.com/yaroslav2901/OE_OUTAGE_DATA) | Yaroslav Tsybulskyi | 12 regions (see Coverage) | Custom licence: **visible attribution required**, plus a link to the feedback chat https://t.me/OUTAGE_CHAT |
+| [uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua) | Alexander Tartmin | Kyiv city, Kyivska, Dnipropetrovska, Odeska, Lvivska, Rivnenska, Zakarpatska | MIT for original materials; third-party data "as is", see its DISCLAIMER |
+| [yaroslav2901/OE_OUTAGE_DATA](https://github.com/yaroslav2901/OE_OUTAGE_DATA) | Yaroslav Tsybulskyi | 9 regions (see Coverage) | Custom licence: **visible attribution required**, plus a link to the feedback chat https://t.me/OUTAGE_CHAT |
 | [oldevnet/eos_ua](https://github.com/oldevnet/eos_ua) | oldevnet | Vinnytska, Volynska, Kirovohradska, Mykolaivska, Sumska, Chernivetska | **No licence file published**; reuse terms unclear, permission from the maintainer recommended |
 
 Primary data belongs to the respective distribution system operators. None of the upstream
@@ -265,7 +271,7 @@ cover the upstream data.
 | Sheet | Content |
 | --- | --- |
 | `History` | One row per date x region x queue: `Date, Region, Group, 00..23, SnapshotAt` |
-| `Runs` | One row per archive run: `RunAt, Date, Rows, SnapshotAt, Stale or failed sources, Status` |
+| `Runs` | One row per archive run: `RunAt, Date, Rows, SnapshotAt, Stale or failed sources, Status, No schedule published` |
 
 - A trigger runs `archiveToday()` daily between 23:00 and 24:00 Kyiv time.
 - It then catches up: any of the previous 14 days missing from `History` (back to the first

@@ -54,10 +54,10 @@ def backfill(day: date, at: time, workdir: Path, possible_as_off: bool = True) -
             continue
         day_rows = [r for r in parse(payload, src.region, possible_as_off) if r.day == day]
         age = age_hours(payload, cutoff)
-        statuses.append(SourceStatus(src.region, url.format(sha=sha), ok=bool(day_rows), rows=len(day_rows),
+        statuses.append(SourceStatus(src.region, url.format(sha=sha), ok=True, rows=len(day_rows),
                                      last_updated=payload.get("lastUpdated"),
                                      stale=age is None or age > 24,
-                                     error=None if day_rows else f"no rows for {day}"))
+                                     error=None, schedule_today="published" if day_rows else "none"))
         log.info("%s: %d rows from %s", src.region, len(day_rows), sha[:10])
         rows.extend(day_rows)
     daily = build_daily(rows, statuses, now=cutoff)

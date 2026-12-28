@@ -8,7 +8,7 @@
  * History is filled from backfill/<date>.json, if the GitHub workflow has rebuilt it.
  *
  * Sheet "History": Date, Region, Group, 00..23, SnapshotAt  (one row per region/group/day)
- * Sheet "Runs":    RunAt, Date, Rows, SnapshotAt, Stale or failed sources, Status
+ * Sheet "Runs":    RunAt, Date, Rows, SnapshotAt, Stale or failed sources, Status, No schedule published
  */
 const BASE_URL = 'https://raw.githubusercontent.com/ovasylenko-ctrl/ukraine-power-outages/data/';
 const DAILY_URL = BASE_URL + 'daily.json';
@@ -74,9 +74,12 @@ function archiveDate(day) {
     const problems = (daily.sources || [])
       .filter(function (s) { return s.stale || !s.ok; })
       .map(function (s) { return s.region; });
-    logRun_([runAt, day, values.length, daily.generatedAt, problems.join(', '), 'ok']);
+    const noSchedule = (daily.sources || [])
+      .filter(function (s) { return s.ok && s.schedule_today === 'none'; })
+      .map(function (s) { return s.region; });
+    logRun_([runAt, day, values.length, daily.generatedAt, problems.join(', '), 'ok', noSchedule.join(', ')]);
   } catch (e) {
-    logRun_([runAt, day, 0, '', '', 'error: ' + e.message]);
+    logRun_([runAt, day, 0, '', '', 'error: ' + e.message, '']);
     throw e; // also surfaces in Apps Script executions / failure emails
   }
 }
@@ -119,9 +122,16 @@ function deleteDay_(sheet, day) {
   if (count) sheet.deleteRows(first + 2, count);
 }
 
+const RUNS_HEADER = ['RunAt', 'Date', 'Rows', 'SnapshotAt', 'Stale or failed sources', 'Status',
+  'No schedule published'];
+
 function logRun_(row) {
-  getSheet_(RUNS_SHEET, ['RunAt', 'Date', 'Rows', 'SnapshotAt', 'Stale or failed sources', 'Status'])
-    .appendRow(row);
+  const sheet = getSheet_(RUNS_SHEET, RUNS_HEADER);
+  // Sheets created by an older version of this script lack the last column header.
+  if (sheet.getRange(1, RUNS_HEADER.length).getDisplayValue() === '') {
+    sheet.getRange(1, RUNS_HEADER.length).setValue(RUNS_HEADER[RUNS_HEADER.length - 1]);
+  }
+  sheet.appendRow(row);
 }
 
 /** Run once by hand to (re)create the daily 23:00 Kyiv trigger. */
