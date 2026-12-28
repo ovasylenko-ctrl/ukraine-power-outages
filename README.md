@@ -1,4 +1,4 @@
-# Ukraine power outage schedules (ГПВ): harmonised hourly dataset
+# Ukraine power outage schedules: harmonised hourly dataset
 
 Hourly scheduled power outage data for 22 oblasts and
 Kyiv city, harmonised into one tabular format, refreshed daily and archived as a time series.
@@ -34,7 +34,7 @@ Kyiv city, harmonised into one tabular format, refreshed daily and archived as a
 ## Purpose and intended use
 
 Since 2022, attacks on Ukraine's energy infrastructure have led distribution system operators
-(DSOs, обленерго) to apply scheduled hourly outages (ГПВ). Each DSO publishes its schedules
+to apply scheduled hourly outages. Each DSO publishes its schedules
 in its own format: web pages, images, Telegram posts or APIs. That makes it hard to compare
 regions or see trends over time.
 
@@ -47,8 +47,7 @@ This dataset puts all published schedules into **one consistent structure**. It 
 - **Joint analysis**: linking to other admin-1 datasets through the oblast name or P-code
   (see [Coverage](#coverage)).
 
-It describes **planned** outages. It does not record emergency outages (ГАВ / аварійні
-відключення) or the power actually delivered. See [limitations](#data-quality-and-limitations).
+It describes **planned** outages. It does not record emergency outages or the power actually delivered. See [limitations](#data-quality-and-limitations).
 
 ---
 
@@ -73,12 +72,12 @@ All files are on the `data` branch and are replaced at every refresh (no history
 
 ### Tabular record (CSV row, and each element of `days[...]` in JSON)
 
-| Column | Type | Description | Example | Proposed HXL |
-| --- | --- | --- | --- | --- |
-| `Date` | string, `YYYY-MM-DD` | Schedule day in Kyiv local time | `2026-12-21` | `#date` |
-| `Region` | string | Admin-1 unit, Latin transliteration (see [Coverage](#coverage)) | `Kyivska` | `#adm1+name` |
-| `Group` | string | Outage queue / sub-queue as published by the DSO. Keep as text: `1.10` is not `1.1` | `3.2` | `#indicator+queue` |
-| `00` ... `23` | integer 0-3 | Hour of day, local time. `00` = 00:00-01:00, `23` = 23:00-24:00 | `1` | `#indicator+hour` |
+| Column | Type | Description | Example |
+| --- | --- | --- | --- |
+| `Date` | string, `YYYY-MM-DD` | Schedule day in Kyiv local time | `2026-12-21` 
+| `Region` | string | Admin-1 unit, Latin transliteration (see [Coverage](#coverage)) | `Kyivska` 
+| `Group` | string | Outage queue / sub-queue as published by the DSO. Keep as text: `1.10` is not `1.1` | `3.2`
+| `00` ... `23` | integer 0-3 | Hour of day, local time. `00` = 00:00-01:00, `23` = 23:00-24:00 | `1` 
 
 ### Hourly codes
 
@@ -127,7 +126,7 @@ in place of the `sources` list.
 
 ## Coverage
 
-| Region (dataset value) | Admin-1 (EN) | Область (UA) | P-code* | DSO | Upstream repository |
+| Region (dataset value) | Admin-1 (EN) | Oblast (UA) | P-code* | DSO | Upstream repository |
 | --- | --- | --- | --- | --- | --- |
 | Cherkaska | Cherkasy | Черкаська | UA71 | Cherkasyoblenergo | OE_OUTAGE_DATA |
 | Chernihivska | Chernihiv | Чернігівська | UA74 | Chernihivoblenergo | OE_OUTAGE_DATA |
