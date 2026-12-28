@@ -1,6 +1,6 @@
 # Ukraine power outage schedules (ГПВ): harmonised hourly dataset
 
-Hourly scheduled power outage data (графіки погодинних відключень, ГПВ) for 22 oblasts and
+Hourly scheduled power outage data for 22 oblasts and
 Kyiv city, harmonised into one tabular format, refreshed daily and archived as a time series.
 
 | | |
